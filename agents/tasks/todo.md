@@ -5,7 +5,7 @@
 - [x] Compare Teensy, ESP32, and AVR output and conversion paths.
 - [x] Add four-channel frame encoding coverage, including channel order and scaling.
 - [x] Add native four-byte AVR output without changing the RGB assembly path.
-- [ ] Validate native tests and Mega builds; review timing and memory costs.
+- [x] Validate native tests and Mega builds; review timing and memory costs.
 
 Review evidence: Mega RGBW builds with avr-gcc 7.3.0 (14,114 bytes flash,
 485 bytes static RAM; the 10-pixel frame adds 44 temporary heap bytes).
@@ -14,11 +14,15 @@ Timer0/USART vectors and PE5, emits 320 bits for ten RGBW pixels and 240
 bits when its white setting is inactive. White, mixed-color and black pixel
 bytes match the expected GRBW stream. All rise-to-rise periods are 20 CPU
 cycles at 16 MHz, with high pulses of 4/14 cycles. This is instruction-level
-evidence, not a physical signal capture. Native RGBW tests and existing
-RGBW golden tests passed with sanitizers before the final converter-hook
-change; the final full-suite rerun is in progress. The attached-device scan
+evidence, not a physical signal capture. All 380 native unit suites pass with
+sanitizers on the final implementation (`bash test --unit --debug`), as do
+the C++ lint checks (`bash lint --cpp --no-rust`). The combined host example
+sweep remains incomplete after Windows compiler/cache failures. A staged
+legacy-scale build also passes the mixed-pixel waveform check. The attached-device scan
 found no present AVR board (Mega COM10 is reported phantom); a Teensy is
 present but does not exercise AVR assembly.
+
+Draft PR: https://github.com/RubiCubix/FastLED/pull/1
 
 ## Generic engine worker macros
 
