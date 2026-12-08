@@ -1,5 +1,9 @@
 # Lessons Learned
 
+- Validate the named chipset timing preset after a chipset correction. A
+  WS2812-compatible encoding check does not establish the SK6812 preset's
+  pulse widths or its short low-tail behavior at pixel boundaries.
+
 - When investigating platform RGBW support, compare the working platform drivers
   before treating a reported LED model as a reason to stop library work. Keep
   hardware compatibility distinct from the requested platform capability.

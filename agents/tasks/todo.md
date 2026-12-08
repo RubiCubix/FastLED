@@ -24,6 +24,23 @@ present but does not exercise AVR assembly.
 
 Draft PR: https://github.com/RubiCubix/FastLED/pull/1
 
+Hardware follow-up: the Mega is now healthy on COM10 and fbuild reads its
+ATmega2560 signature (1E 98 01). The user reports no strip connected.
+Added the platform-neutral AutoResearch RGBW runtime mode, selected with
+`FASTLED_AUTORESEARCH_RGBW=1`: SK6812, all white placements, lengths
+0/1/2/10/64, and disable/re-enable cycles. It builds at 13,274 bytes flash
+and 702 bytes static RAM. The exact firmware reaches `RGBW_RUNTIME_PASS`
+and `RGBW_SOAK_PASS frames=44` in the Mega-configured emulator; observed
+frame lengths match the 36 nonempty RGB/RGBW outputs. The SK6812 preset
+produces 5/15-cycle highs and 20-cycle bit periods, extended to 21 only at
+pixel boundaries in both RGB and RGBW. All 380 sanitizer unit suites and
+C++ lint pass again.
+
+Physical execution is blocked before writing the new firmware: fbuild's
+AVR deployer omits `-D`, so the Wiring bootloader rejects automatic chip
+erase. Reported at https://github.com/FastLED/fbuild/issues/2335. Deployment
+was kept under fbuild; no direct uploader workaround was introduced.
+
 ## Generic engine worker macros
 
 - [x] Implement opt-in core/priority defaults with Channel precedence and
