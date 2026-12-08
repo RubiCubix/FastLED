@@ -1,5 +1,9 @@
 # Lessons Learned
 
+- When investigating platform RGBW support, compare the working platform drivers
+  before treating a reported LED model as a reason to stop library work. Keep
+  hardware compatibility distinct from the requested platform capability.
+
 - Reproduce embedded consumer build bugs with fbuild and verify the exact
   resolved dependency. After changing a dependency, rebuild before treating
   artifacts as evidence; cached artifacts do not validate the new dependency.

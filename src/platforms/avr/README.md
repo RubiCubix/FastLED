@@ -2,6 +2,26 @@
 
 AVR support for classic Arduino boards (e.g., ATmega328P/UNO) and many ATtiny/ATmega variants.
 
+## Native RGBW on ATmega
+
+The classic AVR clockless driver, including the Arduino Mega 2560, supports
+four-channel output through the existing controller setting:
+
+```cpp
+FastLED.addLeds<SK6812, 3, GRB>(leds, NUM_LEDS).setRgbw();
+```
+
+Use the chipset timing and RGB/white byte order specified by your strip.
+`setRgbw()` converts the `CRGB` input to RGBW and emits exactly four bytes per
+LED; it does not require `RGBWEmulatedController` or extra dummy LEDs.
+RGB-only LEDs such as WS2812B still require ordinary three-channel output.
+
+AVR prepares the converted frame before transmission so conversion cannot
+interrupt the timed byte stream. This needs an additional `4 * NUM_LEDS + 4`
+bytes of temporary heap storage, plus the original `CRGB` array. If the frame
+cannot be allocated, that frame is skipped. Plain RGB output needs no frame
+buffer. The separate ATtiny clockless implementation is unchanged.
+
 ## Directory Structure
 
 The AVR platform is organized by hardware capability to improve maintainability and reduce cognitive load:
