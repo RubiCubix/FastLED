@@ -1,5 +1,13 @@
 # Lessons Learned
 
+- Validate the named chipset timing preset after a chipset correction. A
+  WS2812-compatible encoding check does not establish the SK6812 preset's
+  pulse widths or its short low-tail behavior at pixel boundaries.
+
+- When investigating platform RGBW support, compare the working platform drivers
+  before treating a reported LED model as a reason to stop library work. Keep
+  hardware compatibility distinct from the requested platform capability.
+
 - Reproduce embedded consumer build bugs with fbuild and verify the exact
   resolved dependency. After changing a dependency, rebuild before treating
   artifacts as evidence; cached artifacts do not validate the new dependency.

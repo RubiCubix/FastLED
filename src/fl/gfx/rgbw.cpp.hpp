@@ -801,9 +801,10 @@ void rgbw_convert_bulk(const Rgbw& rgbw, const u8* raw, int n,
 }  // namespace
 
 void enable_rgbw_conversion() FL_NO_EXCEPT {
-#if !defined(FL_IS_AVR)
-    // AVR's PixelIterator keeps its own thunk and never reads the slot.
     rgbw_convert_slot() = &rgbw_convert_pixel;
+#if !defined(FL_IS_AVR)
+    // AVR uses the single-pixel converter before its timed output loop.
+    // Keep the bulk conversion machinery out of its small-memory images.
     rgbw_convert_bulk_slot() = &rgbw_convert_bulk;
 #endif
 }

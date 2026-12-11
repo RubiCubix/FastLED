@@ -12,7 +12,11 @@
 #include "fl/system/sketch_macros.h"
 #include "fl/system/heap.h"
 
-#if !FL_PLATFORM_HAS_LARGE_MEMORY
+#if defined(FASTLED_AUTORESEARCH_RGBW) && FASTLED_AUTORESEARCH_RGBW
+#include "AutoResearchRgbw.h"
+void setup() { autoResearchRgbwSetup(); }
+void loop() { autoResearchRgbwLoop(); }
+#elif !FL_PLATFORM_HAS_LARGE_MEMORY
 #include "AutoResearchLowMemory.h"
 void setup() { autoResearchLowMemorySetup(); }
 void loop()  { autoResearchLowMemoryLoop(); }

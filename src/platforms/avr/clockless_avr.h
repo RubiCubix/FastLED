@@ -16,6 +16,7 @@
 #include "platforms/shared/clockless_blocking.h"
 #include "platforms/is_platform.h"
 #include "fl/stl/noexcept.h"
+#include "platforms/avr/rgbw.h"
 
 FL_DISABLE_WARNING_PUSH
 FL_DISABLE_WARNING_DEPRECATED_REGISTER
@@ -248,6 +249,14 @@ public:
 
 protected:
 	virtual void showPixels(PixelController<RGB_ORDER> & pixels) FL_NO_EXCEPT {
+		const Rgbw rgbw = this->getRgbw();
+		fl::vector<u8> frame;
+		// Conversion and allocation must precede cli(): doing either between
+		// pixels can stretch the low interval enough to latch a partial frame.
+		if (rgbw.active() && !detail::encodeRgbwForAvr(pixels, rgbw, frame)) {
+			FL_WARN("AVR RGBW frame allocation failed; output skipped");
+			return;
+		}
 
 		mWait.wait();
 #if (!defined(FASTLED_ALLOW_INTERRUPTS) || FASTLED_ALLOW_INTERRUPTS == 0)
@@ -255,13 +264,20 @@ protected:
 #endif
 
 		if(pixels.mLen > 0) {
-			showRGBInternal(pixels);
+			if (rgbw.active()) {
+				PixelController<RGB_ORDER> prepared(frame.data(), pixels.size(),
+					ColorAdjustment::noAdjustment(), DISABLE_DITHER, false, 0);
+				prepared.mAdvance = 4;
+				showRGBInternal<true>(prepared);
+			} else {
+				showRGBInternal<false>(pixels);
+			}
 		}
 
 		// Adjust the timer
 #if (!defined(NO_CLOCK_CORRECTION) || (NO_CLOCK_CORRECTION == 0)) && (FASTLED_ALLOW_INTERRUPTS == 0)
 		u32 microsTaken = pixels.size();
-		microsTaken *= CLKS_TO_MICROS(24 * (T1 + T2 + T3));
+		microsTaken *= CLKS_TO_MICROS((rgbw.active() ? 32 : 24) * (T1 + T2 + T3));
 
         // adust for approximate observed actal runtime (as of January 2015)
         // roughly 9.6 cycles per pixel, which is 0.6us/pixel at 16MHz
@@ -477,6 +493,7 @@ protected:
 // 3. CLC: Clear carry flag for upcoming add operations (1 cycle)
 // This prepares for the 8-bit software multiply used for color scaling
 #define LDSCL4(B,O) asm __volatile__("ldd %[scale_base], Z + %[" #O "]\n\tclr %[" #B "]\n\tclc\n\t" ASM_VARS );
+#define LDSCLW4(B) asm __volatile__("ldd %[scale_base], Z + 3\n\tclr %[" #B "]\n\tclc\n\t" ASM_VARS );
 
 // ===== DITHERING AND PRESCALING MACROS =====
 // Dithering adds temporal noise to reduce color banding when brightness is low
@@ -626,11 +643,19 @@ protected:
 
 // MOV_* macros: Combine move with dither adjustment (4 cycles)
 // These are used at the end of processing each byte to prepare for the next
-#define MOV_NEGD04(B1, B2, D) asm __volatile( _MOV_FIX03(B1, B2) _NEGD1(D) ASM_VARS );  // Move + negate dither
-#define MOV_ADDDE04(B1, B2, D, E) asm __volatile( _MOV_FIX03(B1, B2) _ADJD1(D, E) ASM_VARS );  // Move + adjust dither
-#define MOV_NEGD14(B1, B2, D) asm __volatile( _MOV_FIX13(B1, B2) _NEGD1(D) ASM_VARS );
-#define MOV_ADDDE14(B1, B2, D, E) asm __volatile( _MOV_FIX13(B1, B2) _ADJD1(D, E) ASM_VARS );
-#define MOV_NEGD24(B1, B2, D) asm __volatile( _MOV_FIX23(B1, B2) _NEGD1(D) ASM_VARS );
+// Buffered RGBW bytes have already been scaled. Bypass legacy scale8's
+// non-unity 255 scale, retaining the same three-cycle move slot.
+#define AVR_MOV_FIX(FIX, B1, B2, OP) \
+    if (RGBW_OUTPUT && !FASTLED_SCALE8_FIXED) { \
+        asm __volatile__(_MOV1(B1, scale_base) "rjmp .+0\n\t" OP ASM_VARS); \
+    } else { \
+        asm __volatile__(FIX(B1, B2) OP ASM_VARS); \
+    }
+#define MOV_NEGD04(B1, B2, D) AVR_MOV_FIX(_MOV_FIX03, B1, B2, _NEGD1(D))
+#define MOV_ADDDE04(B1, B2, D, E) AVR_MOV_FIX(_MOV_FIX03, B1, B2, _ADJD1(D, E))
+#define MOV_NEGD14(B1, B2, D) AVR_MOV_FIX(_MOV_FIX13, B1, B2, _NEGD1(D))
+#define MOV_ADDDE14(B1, B2, D, E) AVR_MOV_FIX(_MOV_FIX13, B1, B2, _ADJD1(D, E))
+#define MOV_NEGD24(B1, B2, D) AVR_MOV_FIX(_MOV_FIX23, B1, B2, _NEGD1(D))
 
 // ===== LOOP COUNTER MACROS =====
 
@@ -681,7 +706,8 @@ protected:
 	// 1. Output byte 0 (e.g., R) while preparing byte 1 (e.g., G)
 	// 2. Output byte 1 (e.g., G) while preparing byte 2 (e.g., B)
 	// 3. Output byte 2 (e.g., B) while preparing byte 0 of next pixel (e.g., next R)
-	static void /*__attribute__((optimize("O0")))*/  /*__attribute__ ((always_inline))*/  showRGBInternal(PixelController<RGB_ORDER> & pixels)  {
+	template <bool RGBW_OUTPUT>
+	static void showRGBInternal(PixelController<RGB_ORDER> & pixels) {
 		u8 *data = (u8*)pixels.mData;  // Pointer to pixel array
 		data_ptr_t port = FastPin<DATA_PIN>::port();  // GPIO port register address
 		data_t mask = FastPin<DATA_PIN>::mask();  // Pin bit mask
@@ -830,7 +856,9 @@ protected:
 				// ===== BYTE 1 OUTPUT (while preparing byte 2) =====
 				// Same pattern as byte 0, but scales b1→b2 and uses d2/s2 for byte 2
 				HI1 _D1(1) QLO2(b0, 7) LDSCL4(b1,O2) 	_D2(4)	LO1	PRESCALEA2(d2)	_D3(2)  // Bit 7: Load b2, start dither
-				HI1 _D1(1) QLO2(b0, 6) PSBIDATA4(d2)	_D2(4)	LO1	SCALE22(b1,0)	_D3(2)  // Bit 6: Finish dither+increment data ptr, scale bit 0
+				HI1 _D1(1) QLO2(b0, 6)
+				if (RGBW_OUTPUT) { PRESCALEB4(d2) } else { PSBIDATA4(d2) }
+				_D2(4) LO1 SCALE22(b1,0) _D3(2)
 				HI1 _D1(1) QLO2(b0, 5) RORSC24(b1,1) 	_D2(4)	LO1 RORCLC2(b1) 	_D3(2)  // Bit 5: Rotate+scale bit 1, rotate
 				HI1 _D1(1) QLO2(b0, 4) SCROR24(b1,2)	_D2(4)	LO1 SCALE22(b1,3)	_D3(2)  // Bit 4: Scale bit 2+rotate, scale bit 3
 				HI1 _D1(1) QLO2(b0, 3) RORSC24(b1,4) 	_D2(4)	LO1 RORCLC2(b1) 	_D3(2)  // Bit 3: Rotate+scale bit 4, rotate
@@ -848,6 +876,28 @@ protected:
 				// we have to do both halves of updating d2 here - negating it (in the
 				// MOV_NEGD24 macro) and then adding E back into it
 				MOV_NEGD24(b0,b1,d2) _D2(4) LO1 ADDDE1(d2,e2) _D3(1)  // Finish bit 0: move scaled b2 to b0, adjust dither d2
+
+				// The prepared RGBW frame has unity scale and no dithering. Reuse
+				// the byte-2 scaling registers for its fourth byte; defer pointer
+				// advancement until that byte has been loaded. The compile-time
+				// branch contributes no instructions to either timed loop.
+				if (RGBW_OUTPUT) {
+					HI1 _D1(1) QLO2(b0, 7) LDSCLW4(b1) _D2(4) LO1 PRESCALEA2(d2) _D3(2)
+					HI1 _D1(1) QLO2(b0, 6) PSBIDATA4(d2) _D2(4) LO1 SCALE22(b1,0) _D3(2)
+					HI1 _D1(1) QLO2(b0, 5) RORSC24(b1,1) _D2(4) LO1 RORCLC2(b1) _D3(2)
+					HI1 _D1(1) QLO2(b0, 4) SCROR24(b1,2) _D2(4) LO1 SCALE22(b1,3) _D3(2)
+					HI1 _D1(1) QLO2(b0, 3) RORSC24(b1,4) _D2(4) LO1 RORCLC2(b1) _D3(2)
+					HI1 _D1(1) QLO2(b0, 2) SCROR24(b1,5) _D2(4) LO1 SCALE22(b1,6) _D3(2)
+					HI1 _D1(1) QLO2(b0, 1) RORSC24(b1,7) _D2(4) LO1 RORCLC2(b1) _D3(2)
+					HI1 _D1(1) QLO2(b0, 0)
+					switch(XTRA0) {
+						case 4: _D2(0) LO1 _D3(0) HI1 _D1(1) QLO2(b0,0) /* fall through */
+						case 3: _D2(0) LO1 _D3(0) HI1 _D1(1) QLO2(b0,0) /* fall through */
+						case 2: _D2(0) LO1 _D3(0) HI1 _D1(1) QLO2(b0,0) /* fall through */
+						case 1: _D2(0) LO1 _D3(0) HI1 _D1(1) QLO2(b0,0)
+					}
+					MOV_NEGD24(b0,b1,d2) _D2(4) LO1 ADDDE1(d2,e2) _D3(1)
+				}
 
 				// ===== BYTE 2 OUTPUT (while preparing byte 0 of NEXT pixel) =====
 				// Same pattern, but now we wrap around: scales b1→b0 (next pixel's first byte)

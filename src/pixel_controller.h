@@ -518,8 +518,20 @@ struct PixelController {
         const Rgbw& rgbw, fl::u8 *r_out, fl::u8 *g_out, fl::u8 *b_out,
         fl::u8 *w_out) FL_NO_EXCEPT {
 #ifdef FL_IS_AVR
-        FL_UNUSED(rgbw);
-        // No RGBW conversion on AVR; W stays black, as in loadAndScaleRGBW.
+        // Keep conversion link-on-use on small AVR targets: an RGB-only
+        // sketch must not pull in every RGBW conversion mode via its vtable.
+        const auto convert = fl::detail::rgbw_conversion();
+        if (convert != nullptr) {
+            const fl::u8 raw[3] = {mData[0], mData[1], mData[2]};
+            const fl::u8 premix[3] = {mColorAdjustment.premixed.r,
+                                    mColorAdjustment.premixed.g,
+                                    mColorAdjustment.premixed.b};
+            const fl::u8 order[3] = {0, 1, 2};
+            Rgbw unordered = rgbw;
+            unordered.w_placement = fl::EOrderW::W3;
+            convert(unordered, raw, premix, order, r_out, g_out, b_out, w_out);
+            return;
+        }
         *r_out = loadAndScaleChannel(0);
         *g_out = loadAndScaleChannel(1);
         *b_out = loadAndScaleChannel(2);
@@ -564,22 +576,6 @@ struct PixelController {
     FASTLED_FORCE_INLINE void loadAndScaleRGBW(
         const Rgbw& rgbw, fl::u8 *b0_out, fl::u8 *b1_out,
         fl::u8 *b2_out, fl::u8 *b3_out) FL_NO_EXCEPT {
-#ifdef FL_IS_AVR
-        // Don't do RGBW conversion for AVR, just set the W pixel to black.
-        fl::u8 out[4] = {
-            // Get the pixels in native order.
-            loadAndScale0(),
-            loadAndScale1(),
-            loadAndScale2(),
-            0,
-        };
-        EOrderW w_placement = rgbw.w_placement;
-        // Apply w-component insertion.
-        fl::rgbw_partial_reorder(
-            w_placement, out[0], out[1], out[2],
-            0, // Pre-ordered RGB data with a 0 white component.
-            b0_out, b1_out, b2_out, b3_out);
-#else
         const fl::u8 b0_index = RGB_BYTE0(RGB_ORDER);  // Needed to re-order RGB back into led native order.
         const fl::u8 b1_index = RGB_BYTE1(RGB_ORDER);
         const fl::u8 b2_index = RGB_BYTE2(RGB_ORDER);
@@ -595,7 +591,6 @@ struct PixelController {
             rgb.raw[b2_index],
             w,  // The white component is not ordered in this call.
             b0_out, b1_out, b2_out, b3_out);  // RGBW data now in total native led order.
-#endif
     }
 
     /// @brief Load + scale a single pixel to 5-channel RGBWW (issue #2558).

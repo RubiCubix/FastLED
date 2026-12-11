@@ -1,5 +1,46 @@
 # Task Tracker
 
+## Native AVR RGBW
+
+- [x] Compare Teensy, ESP32, and AVR output and conversion paths.
+- [x] Add four-channel frame encoding coverage, including channel order and scaling.
+- [x] Add native four-byte AVR output without changing the RGB assembly path.
+- [x] Validate native tests and Mega builds; review timing and memory costs.
+
+Review evidence: Mega RGBW builds with avr-gcc 7.3.0 (14,114 bytes flash,
+485 bytes static RAM; the 10-pixel frame adds 44 temporary heap bytes).
+The final firmware, executed with AVR8js 0.21.1 configured for Mega RAM,
+Timer0/USART vectors and PE5, emits 320 bits for ten RGBW pixels and 240
+bits when its white setting is inactive. White, mixed-color and black pixel
+bytes match the expected GRBW stream. All rise-to-rise periods are 20 CPU
+cycles at 16 MHz, with high pulses of 4/14 cycles. This is instruction-level
+evidence, not a physical signal capture. All 380 native unit suites pass with
+sanitizers on the final implementation (`bash test --unit --debug`), as do
+the C++ lint checks (`bash lint --cpp --no-rust`). The combined host example
+sweep remains incomplete after Windows compiler/cache failures. A staged
+legacy-scale build also passes the mixed-pixel waveform check. The attached-device scan
+found no present AVR board (Mega COM10 is reported phantom); a Teensy is
+present but does not exercise AVR assembly.
+
+Draft PR: https://github.com/RubiCubix/FastLED/pull/1
+
+Hardware follow-up: the Mega is now healthy on COM10 and fbuild reads its
+ATmega2560 signature (1E 98 01). The user reports no strip connected.
+Added the platform-neutral AutoResearch RGBW runtime mode, selected with
+`FASTLED_AUTORESEARCH_RGBW=1`: SK6812, all white placements, lengths
+0/1/2/10/64, and disable/re-enable cycles. It builds at 13,274 bytes flash
+and 702 bytes static RAM. The exact firmware reaches `RGBW_RUNTIME_PASS`
+and `RGBW_SOAK_PASS frames=44` in the Mega-configured emulator; observed
+frame lengths match the 36 nonempty RGB/RGBW outputs. The SK6812 preset
+produces 5/15-cycle highs and 20-cycle bit periods, extended to 21 only at
+pixel boundaries in both RGB and RGBW. All 380 sanitizer unit suites and
+C++ lint pass again.
+
+Physical execution is blocked before writing the new firmware: fbuild's
+AVR deployer omits `-D`, so the Wiring bootloader rejects automatic chip
+erase. Reported at https://github.com/FastLED/fbuild/issues/2335. Deployment
+was kept under fbuild; no direct uploader workaround was introduced.
+
 ## Generic engine worker macros
 
 - [x] Implement opt-in core/priority defaults with Channel precedence and
